@@ -752,7 +752,8 @@
 			{
 				lastTap = null;
 				graph.setSelectionCell(cell);
-				graph.startEditingAtCell(cell);
+				// Deferred so the rest of this tap's events (click) are over before the editor takes focus
+				setTimeout(function () { graph.startEditingAtCell(cell); }, 0);
 				return;
 			}
 
@@ -1010,7 +1011,7 @@
 		// draw.io UI theme (some have no toolbar) and is easy to hit with a pen.
 		var css = document.createElement('style');
 		css.textContent =
-			'.sketch-toggle{position:absolute;right:16px;bottom:16px;z-index:3;width:40px;height:40px;border-radius:20px;' +
+			'.sketch-toggle{position:absolute;z-index:3;width:40px;height:40px;border-radius:20px;' +
 			'border:1px solid #bbb;background:#fff;color:#333;font:bold 18px sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.25)}' +
 			'.sketch-toggle.sketch-on{background:#1a73e8;color:#fff;border-color:#1a73e8}' +
 			'.sketch-settings label{display:block;margin:8px 0}.sketch-settings select,.sketch-settings input{margin-left:6px}';
@@ -1023,13 +1024,22 @@
 		toggleButton.addEventListener('click', function (evt) { evt.stopPropagation(); setActive(!active); });
 		(container.parentNode || document.body).appendChild(toggleButton);
 
+		// Keep the button in the bottom-left corner of the canvas as panels open and close
+		function placeButton()
+		{
+			toggleButton.style.left = (container.offsetLeft + 16) + 'px';
+			toggleButton.style.top = (container.offsetTop + container.clientHeight - 56) + 'px';
+		}
+		placeButton();
+		if (typeof ResizeObserver !== 'undefined') new ResizeObserver(placeButton).observe(container);
+
 		function showSettings()
 		{
 			var div = document.createElement('div');
 			div.className = 'sketch-settings';
 			div.innerHTML =
 				'<h3 style="margin-top:0">Sketch to shapes</h3>' +
-				'<label>Confidence threshold <input type="range" min="0" max="0.95" step="0.05" name="threshold"> <span></span></label>' +
+				'<label>Confidence threshold <span></span><br><input type="range" min="0" max="0.95" step="0.05" name="threshold" style="width:100%;margin:4px 0 0 0"></label>' +
 				'<label>Unrecognised strokes <select name="unrecognised"><option value="freehand">keep as freehand</option><option value="drop">drop</option></select></label>' +
 				'<label>Connector style <select name="connectorStyle"><option value="straight">straight</option><option value="orthogonal">orthogonal</option></select></label>' +
 				'<label>Connector arrowhead <select name="connectorArrow"><option value="always">always</option><option value="drawn">only when drawn</option></select></label>' +
@@ -1039,7 +1049,7 @@
 				'<label><input type="checkbox" name="allowTouch"> draw with finger touch too</label>';
 
 			var fields = div.querySelectorAll('[name]');
-			var label = div.querySelector('input[name=threshold] + span');
+			var label = div.querySelector('label span');
 			fields.forEach(function (f)
 			{
 				var key = f.name;
@@ -1056,17 +1066,19 @@
 			label.textContent = Number(settings.threshold).toFixed(2);
 
 			var buttons = document.createElement('div');
-			buttons.style.textAlign = 'right';
+			buttons.style.cssText = 'text-align:right;margin-top:14px';
 			var close = mxUtils.button(mxResources.get('close'), function () { ui.hideDialog(); });
 			close.className = 'geBtn gePrimaryBtn';
 			buttons.appendChild(close);
 			div.appendChild(buttons);
 
-			ui.showDialog(div, 340, 330, true, true);
+			ui.showDialog(div, 360, 345, true, true);
 		}
 
 		// Small hook for scripting and the automated tests
 		root.SketchPlugin = {
+			ui: ui,
+			graph: graph,
 			setActive: setActive,
 			isActive: function () { return active; },
 			settings: settings,
