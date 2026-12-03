@@ -2,3 +2,4 @@ scratch/
 .tmp/
 *.war
 *.zip
+PROMPT*.txt
