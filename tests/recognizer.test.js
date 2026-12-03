@@ -1,6 +1,6 @@
 /**
  * Unit test for the recogniser on generated noisy strokes.
- *   node tests/recognizer.test.js [samplesPerClass] [seed]
+ *   node tests/recognizer.test.js [samplesPerClass] [seed] [--messy]
  * Prints accuracy per class, a confusion list, and exits non-zero if overall
  * accuracy drops below the floor in MIN_ACCURACY.
  */
@@ -9,13 +9,18 @@ var path = require('path');
 var R = require(path.join(__dirname, '..', 'sketch.js'));
 var G = require('./gen.js');
 
-var N = Number(process.argv[2]) || 300;
-var SEED = Number(process.argv[3]) || 12345;
+var args = process.argv.slice(2).filter(function (a) { return a[0] !== '-'; });
+var N = Number(args[0]) || 300;
+var SEED = Number(args[1]) || 12345;
+// --messy: twice the jitter and wobble, more overshoot, more rotation
+var MESSY = process.argv.indexOf('--messy') >= 0 ? { jitter: 0.012, wobble: 0.04, overshoot: 0.2, rotate: 8 } : undefined;
 var THRESHOLD = 0.5;          // the plugin's default confidence threshold
-var MIN_ACCURACY = 0.9;
+var MIN_ACCURACY = process.argv.indexOf('--messy') >= 0 ? 0.8 : 0.95;
 
 var r = G.rng(SEED);
-var kinds = ['rectangle', 'rounded', 'ellipse', 'circle', 'diamond', 'triangle', 'line', 'arrow', 'arrow2', 'scribble', 'twohalves'];
+var kinds = ['rectangle', 'rounded', 'ellipse', 'circle', 'diamond', 'triangle', 'line', 'arrow', 'arrow2', 'scribble', 'twohalves',
+	// non-shapes: success = left unrecognised (kept as freehand)
+	'star', 'arc', 'scurve', 'spiral'];
 var total = 0, correct = 0, rows = [], confusion = {};
 
 // --- Small direct checks first -------------------------------------------
@@ -40,7 +45,7 @@ kinds.forEach(function (kind)
 	var ok = 0, low = 0;
 	for (var i = 0; i < N; i++)
 	{
-		var s = G.sample(kind, r);
+		var s = G.sample(kind, r, MESSY);
 		var out = R.recognizeGroup(s.strokes, { threshold: THRESHOLD });
 		var got;
 		if (out.length !== 1) got = 'split(' + out.map(G.labelOf).join('+') + ')';
@@ -48,7 +53,7 @@ kinds.forEach(function (kind)
 		{
 			got = G.labelOf(out[0]);
 			// closed shapes under the threshold count as misses (they'd become freehand)
-			if (out[0].closed && out[0].conf < THRESHOLD) { got = 'low:' + got; low++; }
+			if (out[0].closed && out[0].conf < THRESHOLD) { low++; if (s.label !== 'none') got = 'low:' + out[0].type; }
 		}
 		// arrows must also point the right way
 		if (got === 'arrow' && s.tip)
@@ -65,7 +70,7 @@ kinds.forEach(function (kind)
 	rows.push([kind, (100 * ok / N).toFixed(1) + '%', low]);
 });
 
-console.log('\nAccuracy on ' + N + ' noisy samples per class (seed ' + SEED + ', threshold ' + THRESHOLD + '):');
+console.log('\nAccuracy on ' + N + (MESSY ? ' MESSY' : '') + ' noisy samples per class (seed ' + SEED + ', threshold ' + THRESHOLD + '):');
 rows.forEach(function (row) { console.log('  ' + row[0].padEnd(10) + ' ' + row[1].padStart(6) + (row[2] ? '   (' + row[2] + ' below threshold)' : '')); });
 console.log('  ' + 'overall'.padEnd(10) + ' ' + (100 * correct / total).toFixed(1).padStart(5) + '%');
 

@@ -193,6 +193,72 @@
 		return Math.max(along('x', box.width), along('y', box.height));
 	};
 
+	/**
+	 * Total turning along the path in radians: [signed, absolute]. A zigzag turns
+	 * left, right, left... so its signed total stays small; a spiral or a loop
+	 * keeps turning one way.
+	 */
+	R.turning = function (pts)
+	{
+		var signed = 0, abs = 0;
+		for (var i = 1; i < pts.length - 1; i++)
+		{
+			var a1 = Math.atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
+			var a2 = Math.atan2(pts[i + 1].y - pts[i].y, pts[i + 1].x - pts[i].x);
+			var d = a2 - a1;
+			while (d > Math.PI) d -= 2 * Math.PI;
+			while (d < -Math.PI) d += 2 * Math.PI;
+			signed += d; abs += Math.abs(d);
+		}
+		return [signed, abs];
+	};
+
+	/** Scribble = turns back and forth often, alternating sides (not a spiral). */
+	R.isScribble = function (pts, opts)
+	{
+		var box = R.bbox(pts), len = R.pathLength(pts), t = R.turning(pts);
+		return R.countReversals(pts) >= opts.scribbleTurns && len / diagOf(box) > opts.scribbleRatio &&
+			Math.abs(t[0]) < 0.4 * t[1];
+	};
+
+	/** Area of a polygon (shoelace formula). */
+	function area(poly)
+	{
+		var a = 0;
+		for (var i = 0; i < poly.length; i++)
+		{
+			var p = poly[i], q = poly[(i + 1) % poly.length];
+			a += p.x * q.y - q.x * p.y;
+		}
+		return Math.abs(a) / 2;
+	}
+
+	/** Convex hull (Andrew's monotone chain). */
+	function hull(pts)
+	{
+		var p = pts.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+		var cross = function (o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+		var lower = [], upper = [], i;
+		for (i = 0; i < p.length; i++)
+		{
+			while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p[i]) <= 0) lower.pop();
+			lower.push(p[i]);
+		}
+		for (i = p.length - 1; i >= 0; i--)
+		{
+			while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p[i]) <= 0) upper.pop();
+			upper.push(p[i]);
+		}
+		return lower.slice(0, -1).concat(upper.slice(0, -1));
+	}
+
+	/** Solidity = stroke area / convex hull area: ~1 for the shapes we know, low for stars and other concave doodles. */
+	R.solidity = function (pts)
+	{
+		var h = area(hull(pts));
+		return h > 0 ? area(pts) / h : 0;
+	};
+
 	// --- Ideal outlines, each a closed polygon fitted to a box -------------
 
 	function ellipsePoly(b, n)
@@ -293,8 +359,25 @@
 		// A very flat "closed" stroke is really a line drawn there and back
 		if (Math.min(box.width, box.height) < 0.08 * diag) return null;
 
+		// Our shapes go round exactly once; a spiral or a double loop goes round more
+		// (smoothed first: a tiny back-step where two strokes join would count as half a turn)
+		var loops = Math.abs(R.turning(R.smooth(pts, 2))[0]) / (2 * Math.PI);
+		if (loops > 1.4) return null;
+
 		var cands = R.templates(box, opts);
 		for (var i = 0; i < cands.length; i++) cands[i].err = R.fitError(pts, cands[i].poly, diag);
+
+		// Rectangle vs ellipse tie-break: a box's corners fill its bounding box
+		// (convex hull ~90% of the box), an ellipse fills ~78%. This holds up
+		// better than the outline fit when the hand wobbles.
+		var fill = area(hull(pts)) / Math.max(1e-9, box.width * box.height);
+		var boxy = fill >= 0.84 ? 0.8 : (fill <= 0.8 ? 1.25 : 1);
+		for (i = 0; i < cands.length; i++)
+		{
+			if (cands[i].family === 'rect') cands[i].err *= boxy;
+			if (cands[i].family === 'ellipse') cands[i].err /= boxy;
+		}
+
 		cands.sort(function (a, b) { return a.err - b.err; });
 
 		var best = cands[0];
@@ -321,7 +404,9 @@
 
 		var fit = clamp01(1 - best.err / opts.goodFit);
 		var margin = runnerUp ? clamp01((runnerUp.err - best.err) / Math.max(1e-9, runnerUp.err) / opts.clearMargin) : 1;
-		var conf = Math.sqrt(fit * margin);
+		// All our shapes are convex: a concave doodle (star, heart, "8") loses confidence
+		var solid = clamp01((R.solidity(pts) - 0.72) / 0.15);
+		var conf = Math.sqrt(fit * margin) * solid;
 
 		var res = { type: best.type, conf: conf, box: box, closed: true, err: best.err,
 			runnerUp: runnerUp ? runnerUp.type + (runnerUp.dir ? ':' + runnerUp.dir : '') : null };
@@ -349,6 +434,7 @@
 		var n = pts.length, tip = 0, far = -1, i;
 		for (i = 0; i < n; i++) far = Math.max(far, dist(pts[0], pts[i]));
 		for (i = 0; i < n; i++) if (dist(pts[0], pts[i]) >= 0.97 * far) { tip = i; break; }
+		while (tip < n - 1 && dist(pts[0], pts[tip + 1]) > dist(pts[0], pts[tip])) tip++;   // walk on to the actual tip
 		far = dist(pts[0], pts[tip]);
 
 		if (tip >= n - 2 || far <= 0) return -1;
@@ -369,7 +455,13 @@
 			if (off > side) side = off;
 		}
 
-		return side > 0.03 * shaftLen ? tip : -1;
+		if (side <= 0.03 * shaftLen) return -1;
+
+		// And the pen must turn back sharply at the tip: the tail heads back
+		// against the shaft direction (an arc only bends gently)
+		var k = Math.min(4, n - 1 - tip), b2 = pts[tip + k];
+		var vx = b2.x - t.x, vy = b2.y - t.y, vl = Math.sqrt(vx * vx + vy * vy);
+		return vl > 0 && (vx * ux + vy * uy) / vl < -0.35 ? tip : -1;
 	};
 
 	/** Recognises one open stroke. Returns line/arrow/scribble/curve. */
@@ -377,7 +469,7 @@
 	{
 		var box = R.bbox(pts), diag = diagOf(box), len = R.pathLength(pts);
 
-		if (R.countReversals(pts) >= opts.scribbleTurns && len / diag > opts.scribbleRatio)
+		if (R.isScribble(pts, opts))
 		{
 			return { type: 'scribble', conf: 1, box: box, closed: false };
 		}
@@ -437,13 +529,22 @@
 		// Closed if the ends meet (after cutting off any overshoot). Scribbles are
 		// checked first since a zigzag can end where it started.
 		var len = R.pathLength(pts);
-		var scribble = R.countReversals(pts) >= opts.scribbleTurns && len / diag > opts.scribbleRatio;
+		var scribble = R.isScribble(pts, opts);
 
 		if (!scribble && c.gap < opts.closedGap * diag && len > 2 * diag * 0.9)
 		{
 			var trimmed = R.resample(even.slice(c.i, c.j + 1), opts.resampleN);
-			var res = R.recognizeClosed(trimmed, opts);
-			if (res) return res;
+
+			// Real overshoot retraces the shape; bits that wander off (a spiral's
+			// inner turns, a tail) mean this is not a simple closed shape
+			var cut = even.slice(0, c.i).concat(even.slice(c.j + 1)), wander = 0;
+			for (var k = 0; k < cut.length; k++) wander = Math.max(wander, distToPolygon(cut[k], trimmed));
+
+			if (wander < 0.1 * diag)
+			{
+				var res = R.recognizeClosed(trimmed, opts);
+				if (res) return res;
+			}
 		}
 
 		return R.recognizeOpen(pts, raw, opts);
@@ -635,17 +736,25 @@
 		// --- Ink overlay (what you see while drawing) --------------------
 
 		var SVGNS = 'http://www.w3.org/2000/svg';
+		// The SVG sits in a fixed full-window div: draw.io's CSS moves any bare
+		// "body > svg" off-screen. pointer-events:none so it never steals input.
+		var inkLayer = document.createElement('div');
+		inkLayer.className = 'sketch-ink';
+		inkLayer.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:4;';
 		var ink = document.createElementNS(SVGNS, 'svg');
-		ink.setAttribute('class', 'sketch-ink');
-		ink.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:4;overflow:visible;';
-		document.body.appendChild(ink);
+		ink.setAttribute('width', '100%');
+		ink.setAttribute('height', '100%');
+		ink.style.overflow = 'visible';
+		inkLayer.appendChild(ink);
+		document.body.appendChild(inkLayer);
 
-		function inkPath(color)
+		function inkPath(color, pressure)
 		{
 			var path = document.createElementNS(SVGNS, 'polyline');
 			path.setAttribute('fill', 'none');
 			path.setAttribute('stroke', color);
-			path.setAttribute('stroke-width', '2.5');
+			// Thicker for a firmer pen (mouse reports 0.5 while a button is down)
+			path.setAttribute('stroke-width', String(1.5 + 2.5 * (pressure > 0 ? pressure : 0.5)));
 			path.setAttribute('stroke-linecap', 'round');
 			path.setAttribute('stroke-linejoin', 'round');
 			ink.appendChild(path);
@@ -680,7 +789,7 @@
 
 			var eraser = (evt.buttons & 32) !== 0 || evt.button === 5;
 			current = { id: evt.pointerId, view: [], client: [], t0: Date.now(), eraser: eraser,
-				path: inkPath(eraser ? '#e05050' : '#1a73e8') };
+				path: inkPath(eraser ? '#e05050' : '#1a73e8', evt.pressure) };
 			addPoint(evt);
 		}
 
@@ -748,7 +857,7 @@
 			var cell = graph.getCellAt(p.x, p.y);
 			var now = Date.now();
 
-			if (lastTap && now - lastTap.t < 400 && dist(lastTap.p, p) < 12 && cell != null && cell === lastTap.cell)
+			if (lastTap && now - lastTap.t < 500 && dist(lastTap.p, p) < 12 && cell != null && cell === lastTap.cell)
 			{
 				lastTap = null;
 				graph.setSelectionCell(cell);

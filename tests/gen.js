@@ -228,6 +228,35 @@ function sample(kind, r, o)
 				humanise(e2.slice(0, half + 2), r, Object.assign({ size: Math.min(b.w, b.h) }, o)),
 				humanise(e2.slice(half), r, Object.assign({ size: Math.min(b.w, b.h) }, o))] };
 		}
+		// Things that are NOT shapes; the recogniser should leave them alone
+		case 'star':
+		{
+			b = randomBox(r, true);
+			var st = [], cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+			for (var k = 0; k <= 10; k++) { var a4 = -Math.PI / 2 + Math.PI * k / 5, rr = k % 2 ? b.w * 0.2 : b.w / 2; st.push({ x: cx + rr * Math.cos(a4), y: cy + rr * Math.sin(a4) }); }
+			return { label: 'none', strokes: [humanise(st, r, Object.assign({ closed: true, size: b.w }, o))] };
+		}
+		case 'arc':
+		{
+			b = randomBox(r, true);
+			var arc = [], span = (150 + r() * 120) * Math.PI / 180, a0 = r() * 6.28;
+			for (var k2 = 0; k2 <= 40; k2++) { var a5 = a0 + span * k2 / 40; arc.push({ x: b.x + b.w / 2 * (1 + Math.cos(a5)), y: b.y + b.w / 2 * (1 + Math.sin(a5)) }); }
+			return { label: 'none', strokes: [humanise(arc, r, Object.assign({ size: b.w }, o))] };
+		}
+		case 'scurve':
+		{
+			b = randomBox(r);
+			var sc = [];
+			for (var k3 = 0; k3 <= 40; k3++) sc.push({ x: b.x + b.w * k3 / 40, y: b.y + b.h / 2 * (1 + Math.sin(2 * Math.PI * k3 / 40)) });
+			return { label: 'none', strokes: [humanise(sc, r, Object.assign({ size: Math.min(b.w, b.h) }, o))] };
+		}
+		case 'spiral':
+		{
+			b = randomBox(r, true);
+			var sp = [], turns = 1.5 + r() * 1.5;
+			for (var k4 = 0; k4 <= 80; k4++) { var t4 = k4 / 80, a6 = t4 * turns * 2 * Math.PI; sp.push({ x: b.x + b.w / 2 + Math.cos(a6) * b.w / 2 * (0.15 + 0.85 * t4), y: b.y + b.w / 2 + Math.sin(a6) * b.w / 2 * (0.15 + 0.85 * t4) }); }
+			return { label: 'none', strokes: [humanise(sp, r, Object.assign({ size: b.w }, o))] };
+		}
 	}
 	throw new Error('unknown kind ' + kind);
 }
@@ -235,6 +264,8 @@ function sample(kind, r, o)
 /** Recogniser result -> comparable label. */
 function labelOf(res)
 {
+	// "none" = the plugin would keep it as freehand (or drop it), not make a shape/line
+	if (res.type === 'curve' || res.type === 'dot' || (res.closed && res.conf < 0.5)) return 'none';
 	if (res.type === 'triangle') return 'triangle:' + res.dir;
 	if (res.type === 'rectangle' && res.rounded) return 'rectangle:rounded';
 	return res.type;

@@ -56,6 +56,7 @@ const HELPERS = `(() => {
       clientX: p.x, clientY: p.y, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.6 }));
     if (type === 'pointermove') await new Promise(r => setTimeout(r, 4)); } return 1; };
   window.__ptypes = []; addEventListener('pointerdown', (e) => __ptypes.push(e.pointerType + ':' + e.pressure.toFixed(2)), true);
+  window.__ev = []; ['pointerdown', 'pointerup', 'pointermove'].forEach(n => addEventListener(n, (e) => { __ev.push(n.slice(7) + '@' + Math.round(performance.now()) + ':' + e.clientX + ',' + e.clientY); if (__ev.length > 40) __ev.shift(); }, true));
   return 1; })()`;
 
 /** Viewport coords for a list of graph points (one round trip). */
@@ -67,6 +68,7 @@ const toClient = (pts) => F.js(c, `${JSON.stringify(pts)}.map(p => __toClient(p.
  * ("Unimplemented pointerMove for pointerType pen"), so "pen" dispatches
  * PointerEvents with pointerType 'pen' and pressure from inside the page instead.
  */
+let inkChecked = false;
 async function stroke(pts, type = "pen", frames = 0) {
   const cp = (await toClient(pts)).map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
   const chunk = frames > 0 ? Math.ceil(cp.length / frames) : cp.length;
@@ -74,6 +76,12 @@ async function stroke(pts, type = "pen", frames = 0) {
     await F.js(c, `__pen('pointerdown', ${JSON.stringify([cp[0]])})`);
     for (let i = 1; i < cp.length; i += chunk) {
       await F.js(c, `__pen('pointermove', ${JSON.stringify(cp.slice(i, i + chunk))})`);
+      if (!inkChecked) {
+        inkChecked = true;
+        const ink = await F.js(c, `(() => { const s = document.querySelector('.sketch-ink svg'), r = s.getBoundingClientRect(), p = s.querySelector('polyline');
+          return { x: r.x, y: r.y, w: r.width, n: p ? p.getAttribute('points').split(' ').length : 0, el: document.elementsFromPoint(${cp[i].x}, ${cp[i].y})[0].nodeName }; })()`);
+        F.check(ink.x === 0 && ink.y === 0 && ink.w > 0 && ink.n > 3 && /svg|polyline/i.test(ink.el), "ink is drawn on screen while the pen moves", JSON.stringify(ink));
+      }
       if (frames > 0) await frame();
     }
     await F.js(c, `__pen('pointerup', ${JSON.stringify([cp[cp.length - 1]])})`);
@@ -87,9 +95,11 @@ async function stroke(pts, type = "pen", frames = 0) {
   await F.pointer(c, type, [{ type: "pointerUp", button: 0 }]);
 }
 
-async function tap(x, y, type = "mouse") {
+/** A double tap as one input sequence (two separate calls can drift apart on a busy machine). */
+async function doubleTap(x, y, type = "mouse") {
   const [p] = await toClient([{ x, y }]);
-  await F.pointer(c, type, [{ type: "pointerMove", x: Math.round(p.x), y: Math.round(p.y), duration: 0 }, { type: "pointerDown", button: 0 }, { type: "pause", duration: 40 }, { type: "pointerUp", button: 0 }]);
+  const one = [{ type: "pointerDown", button: 0 }, { type: "pause", duration: 40 }, { type: "pointerUp", button: 0 }];
+  await F.pointer(c, type, [{ type: "pointerMove", x: Math.round(p.x), y: Math.round(p.y), duration: 0 }, ...one, { type: "pause", duration: 120 }, ...one]);
 }
 
 /** Waits for the stroke group timer, recording a few frames meanwhile. */
@@ -106,6 +116,14 @@ try {
   c = await F.page("index.html?splash=0&lang=en");
   F.check(await F.until(() => F.js(c, "typeof Draw !== 'undefined' && !!document.querySelector('.geDiagramContainer')")), "draw.io loaded");
   await sleep(1500);
+  // Route 0: paste sketch.js into the DevTools console of a running draw.io (no install at all)
+  await F.js(c, `(() => { (0, eval)(${JSON.stringify(readFileSync(resolve(root, "sketch.js"), "utf8"))}); return 1; })()`);
+  F.check(await F.js(c, "typeof SketchPlugin !== 'undefined' && !!document.querySelector('.sketch-toggle')"), "pasting sketch.js into the console of a running draw.io loads it");
+  await F.reload(c);
+  await F.until(() => F.js(c, "typeof Draw !== 'undefined' && !!document.querySelector('.geDiagramContainer')"));
+  await sleep(1500);
+
+  // Route 1: Extras > Plugins > Custom...
   await F.js(c, "new Promise(res => Draw.loadPlugin(u => { window.__ui = u; res(1); }))");
   await F.js(c, "__ui.actions.get('plugins').funct()");
   await sleep(500);
@@ -228,11 +246,13 @@ try {
   await frame();
 
   // Double tap on the ellipse edits its label
-  await tap(510, 110); await sleep(80); await tap(510, 110);
+  await doubleTap(510, 110);
   await sleep(300);
-  F.check(await F.js(c, "SketchPlugin.graph.isEditing() && SketchPlugin.graph.cellEditor.getEditingCell().id") === ellId, "double tap edits the label");
+  const dbl = await F.js(c, "SketchPlugin.graph.isEditing() && SketchPlugin.graph.cellEditor.getEditingCell().id") === ellId;
+  F.check(dbl, "double tap edits the label", dbl ? "" : (await F.js(c, "__ev.slice(-8).join(' ')")));
   // Headless Firefox puts no caret in draw.io's contentEditable label editor (draw.io's own
   // double click + typing behaves the same there), so place it before typing.
+  if (!dbl) await F.js(c, `(SketchPlugin.graph.startEditingAtCell(SketchPlugin.graph.model.getCell('${ellId}')), 1)`);   // keep going
   await F.js(c, "(() => { const t = SketchPlugin.graph.cellEditor.textarea, r = document.createRange(); r.selectNodeContents(t); getSelection().removeAllRanges(); getSelection().addRange(r); return 1; })()");
   await F.type(c, "Decide");
   await frame();
