@@ -270,6 +270,13 @@ try {
   F.check(e.length === 1 && /edgeStyle=orthogonalEdgeStyle/.test(e[0].style) && /endArrow=none/.test(e[0].style),
     "orthogonal setting + plain line between shapes -> orthogonal connector without arrowhead", e[0] && e[0].style);
   F.check(await F.js(c, "JSON.parse(localStorage.getItem('drawio-sketch-plugin')).connectorStyle") === "orthogonal", "settings persist in localStorage");
+  // A box drawn around the circle goes behind it (a frame, not a cover)
+  await stroke(shape("rectangle", { x: 670, y: 300, w: 150, h: 150 }), "pen", video ? 4 : 0);
+  await settle(2);
+  const order = await F.js(c, `(() => { const g = SketchPlugin.graph, m = g.getModel(), kids = m.getChildVertices(g.getDefaultParent());
+    const circle = kids.find(k => /aspect=fixed/.test(k.style)), frame = kids[kids.length - 1] === circle ? kids.find(k => /^rounded=/.test(k.style) && k.geometry.width >= 140) : null;
+    return frame ? [kids.indexOf(frame), kids.indexOf(circle)] : null; })()`);
+  F.check(order && order[0] < order[1], "a box drawn around a shape is sent behind it", JSON.stringify(order));
   await F.shot(c, "04-flowchart");
   await frame(); await frame();
 

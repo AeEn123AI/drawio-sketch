@@ -22,7 +22,7 @@ Turn on **Sketch mode** with the pen button in the bottom-left corner of the can
 | a stroke from a shape into empty space | a dangling connector attached at the shape end |
 | a zigzag scribble over shapes | deletes them |
 | the pen's **eraser end** over shapes | deletes what it touches |
-| tap / double tap | select / edit the label |
+| tap / double tap (within 0.5 s) | select / edit the label |
 | anything else | kept as a draw.io freehand shape (or dropped, see settings) |
 
 Details:
@@ -33,6 +33,7 @@ Details:
 - **One Ctrl+Z per recognised item.** Each shape or connector is a single undo step.
 - Shapes are standard draw.io cells with draw.io's own style strings, so they look and behave like shapes from the sidebar.
 - With Sketch mode off, nothing changes: normal selecting, dragging and editing. The middle and right mouse buttons still pan and open the context menu while it's on.
+- A box drawn *around* existing shapes is sent behind them, so it works as a frame and doesn't cover them.
 - Esc throws away strokes that haven't been recognised yet.
 
 ## Settings
@@ -121,7 +122,7 @@ node tests/browser.test.mjs /path/to/drawio/webapp [--video]   # real draw.io in
 
 On messy input most misses are safe ones: the stroke stays as freehand instead of turning into the wrong shape. The weakest spot is telling a rounded rectangle from a sharp one, which is why sharp wins when it's close.
 
-**Browser test.** This uses the real draw.io v32.8.0 webapp from the release `draw.war`, in headless Firefox. Mouse strokes are real WebDriver input. Firefox's WebDriver has no pen input yet, so pen strokes are dispatched as `PointerEvent`s with `pointerType: 'pen'` and pressure. Every check reads the graph model directly. It checks 34 things:
+**Browser test.** This uses the real draw.io v32.8.0 webapp from the release `draw.war`, in headless Firefox. Mouse strokes are real WebDriver input. Firefox's WebDriver has no pen input yet, so pen strokes are dispatched as `PointerEvent`s with `pointerType: 'pen'` and pressure. Every check reads the graph model directly. It checks 35 things:
 
 - install via the Plugins dialog, and via a console paste
 - Alt+Shift+S on and off, and ink visible while drawing
@@ -134,6 +135,7 @@ On messy input most misses are safe ones: the stroke stays as freehand instead o
 - scribble deletes the triangle, Ctrl+Z restores it in one step
 - double tap edits the label
 - orthogonal / no-arrowhead settings, which persist
+- a box drawn around the circle goes behind it
 - settings dialog and Extras menu
 - with Sketch mode off, dragging selects as normal
 - no requests to anything but localhost while sketching, and no console errors from the plugin

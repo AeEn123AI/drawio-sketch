@@ -627,6 +627,8 @@
 
 	root.Draw.loadPlugin(function (ui)
 	{
+		if (root.SketchPlugin) return;   // already loaded (e.g. installed and also pasted into the console)
+
 		var graph = ui.editor.graph;
 		var model = graph.getModel();
 		var container = graph.container;
@@ -1007,7 +1009,18 @@
 			{
 				var b = snapBox(r.box);
 				if (r.circle) { var d = Math.max(b.width, b.height); b.width = d; b.height = d; }
-				return graph.insertVertex(parent, null, '', b.x, b.y, b.width, b.height, style);
+				var v = graph.insertVertex(parent, null, '', b.x, b.y, b.width, b.height, style);
+
+				// A box drawn around existing shapes (a frame / grouping box) goes behind
+				// them instead of hiding them under its white fill
+				var inside = model.getChildVertices(parent).some(function (c)
+				{
+					var g = c !== v ? model.getGeometry(c) : null;
+					return g != null && g.x >= b.x && g.y >= b.y && g.x + g.width <= b.x + b.width && g.y + g.height <= b.y + b.height;
+				});
+				if (inside) graph.orderCells(true, [v]);
+
+				return v;
 			}
 
 			// Scribble: delete what it covers
